@@ -89,7 +89,9 @@ let chain = Promise.resolve();
 function write(fn){ chain = chain.then(async ()=>{ const r = await fn(); if (r && r.error) { toast(errMsg(r.error)); loadPublic(); loadParties(); } return r; }).catch(e=>toast(errMsg(e))); return chain; }
 
 /* automatic texts: ask our server function (api/notify.js) to text a party */
-let textingOff = false;
+// Automatic texts (Twilio) are switched off. Set AUTO_TEXT to true to turn them back on.
+const AUTO_TEXT = false;
+let textingOff = !AUTO_TEXT;
 async function notify(partyId, kind){
   if (textingOff) return;
   try {
@@ -326,7 +328,7 @@ function hostRow(p){
     </div></div>`;
 }
 function textChip(p){
-  if (!p.phone) return "";
+  if (!AUTO_TEXT || !p.phone) return "";
   if (p.textError) return `<span class="chip" title="${esc(p.textError)}" style="color:light-dark(#b42318,#ff8a80)">Text failed</span>`;
   if (p.readyTextedAt) return `<span class="chip g">Texted: table ready</span>`;
   if (p.textedAt) return `<span class="chip g">Texted link</span>`;

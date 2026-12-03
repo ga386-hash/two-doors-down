@@ -445,7 +445,7 @@ function barView(){
       <button class="btn p" data-a="hold" data-id="${esc(alertP.id)}">Ask restaurant to hold 5 min</button>
       <button class="btn" data-a="leftbar" data-id="${esc(alertP.id)}">Guest already left</button></div>`:""}
     <div class="card"><span class="note">Tonight so far</span><div class="tot" style="margin-top:12px;font-size:16px">
-      <span>Guests sent</span><b>${tonight.reduce((s,p)=>s+(+p.size||0),0)}</b>
+      <span>Guests received</span><b>${tonight.reduce((s,p)=>s+(+p.size||0),0)}</b>
       <span>Pre-paid orders</span><b>${tonight.filter(p=>p.paidAt).length}</b>
       <span>Revenue</span><b>${money(rev)}</b></div></div>
   </aside></div>`;

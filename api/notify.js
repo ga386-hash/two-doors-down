@@ -21,7 +21,10 @@ function toE164(phone){
 
 module.exports = async function handler(req, res){
   if (req.method !== "POST") { res.status(405).json({error:"Use POST"}); return; }
-  const { TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM, SUPABASE_URL, SUPABASE_ANON_KEY } = process.env;
+  // .trim() ignores stray spaces or line breaks that sneak in when keys are pasted into Vercel
+  const env = k => String(process.env[k] || "").trim().replace(/^["']|["']$/g, "");
+  const TWILIO_ACCOUNT_SID = env("TWILIO_ACCOUNT_SID"), TWILIO_AUTH_TOKEN = env("TWILIO_AUTH_TOKEN"), TWILIO_FROM = env("TWILIO_FROM"),
+        SUPABASE_URL = env("SUPABASE_URL"), SUPABASE_ANON_KEY = env("SUPABASE_ANON_KEY");
   if (!TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN || !TWILIO_FROM || !SUPABASE_URL || !SUPABASE_ANON_KEY) {
     res.status(501).json({error:"Automatic texts aren't set up yet."}); return;
   }

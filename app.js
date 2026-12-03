@@ -46,7 +46,8 @@ const normItem = r => ({id:r.id, venue_id:r.venue_id, name:r.name, price:+r.pric
 const normParty = r => ({id:r.id, name:r.name, size:r.size, phone:r.phone||"", quote:r.quote, status:r.status, venue:r.venue_id||"",
   lines:r.lines||[], subtotal:+r.subtotal||0, discount:+r.discount||0, total:+r.total||0, held:!!r.held,
   created:ts(r.created_at), landedAt:ts(r.landed_at), exploredAt:ts(r.explored_at), viewedAt:ts(r.viewed_at), choseAt:ts(r.chose_at),
-  paidAt:ts(r.paid_at), arrivedAt:ts(r.arrived_at), readyAt:ts(r.ready_at), onWayAt:ts(r.on_way_at), seatedAt:ts(r.seated_at)});
+  paidAt:ts(r.paid_at), arrivedAt:ts(r.arrived_at), readyAt:ts(r.ready_at), onWayAt:ts(r.on_way_at), seatedAt:ts(r.seated_at),
+  textedAt:ts(r.texted_at), readyTextedAt:ts(r.ready_texted_at), textError:r.text_error||""});
 
 /* ---------- data ---------- */
 async function loadPublic(){
@@ -86,6 +87,21 @@ async function loadMe(){
 // One write at a time; failures show a short message and reload the truth from the server.
 let chain = Promise.resolve();
 function write(fn){ chain = chain.then(async ()=>{ const r = await fn(); if (r && r.error) { toast(errMsg(r.error)); loadPublic(); loadParties(); } return r; }).catch(e=>toast(errMsg(e))); return chain; }
+
+/* automatic texts: ask our server function (api/notify.js) to text a party */
+let textingOff = false;
+async function notify(partyId, kind){
+  if (textingOff) return;
+  try {
+    const { data:{ session } } = await sb.auth.getSession(); if (!session) return;
+    const r = await fetch("api/notify", {method:"POST", headers:{"Content-Type":"application/json", Authorization:"Bearer " + session.access_token}, body:JSON.stringify({partyId, kind})});
+    const j = await r.json().catch(()=>({}));
+    if (r.status === 501 || r.status === 404 && !j.error) { textingOff = true; toast("Automatic texts aren't set up yet. Use Text guest for now."); return; }
+    if (!r.ok) toast("Text didn't send: " + (j.error || "unknown error") + " Use Text guest instead.");
+    else if (j.sent) toast(kind==="ready" ? "Texted them that their table is ready." : "Texted them their waitlist link.");
+  } catch(_) { toast("Text didn't send. Use Text guest instead."); }
+  loadParties();
+}
 
 /* diner: their own party only, through the private link */
 let dinerPoll = 0, landed = {};
@@ -300,7 +316,7 @@ function hostRow(p){
   return `<div class="cell">
     <div class="av">${initials(p.name)}</div>
     <div class="who"><b>${esc(p.name)} · ${esc(p.size)}</b><span>${r>0? mins(r)+" min left" : mins(-r)+" min over"} of ${esc(p.quote)}${p.phone?" · "+esc(p.phone):""}</span></div>
-    <span class="chip ${c}">${esc(w)}</span>${p.held?`<span class="chip y">Hold 5 min</span>`:""}
+    <span class="chip ${c}">${esc(w)}</span>${p.held?`<span class="chip y">Hold 5 min</span>`:""}${textChip(p)}
     <div class="acts">
       ${p.status!=="ready"?`<button class="btn s p" data-a="ready" data-id="${esc(p.id)}">Table ready</button>`:`<button class="btn s k" data-a="seat" data-id="${esc(p.id)}">Seated</button>`}
       ${smsHref(p)?`<a class="btn s b" href="${esc(smsHref(p))}">${p.status==="ready"?"Text: table ready":"Text guest"}</a>`:""}
@@ -308,6 +324,13 @@ function hostRow(p){
       <a class="btn s" href="#p-${esc(p.id)}">Diner view</a>
       <button class="btn s lnk" data-a="remove" data-id="${esc(p.id)}">Remove</button>
     </div></div>`;
+}
+function textChip(p){
+  if (!p.phone) return "";
+  if (p.textError) return `<span class="chip" title="${esc(p.textError)}" style="color:light-dark(#b42318,#ff8a80)">Text failed</span>`;
+  if (p.readyTextedAt) return `<span class="chip g">Texted: table ready</span>`;
+  if (p.textedAt) return `<span class="chip g">Texted link</span>`;
+  return "";
 }
 function copyBox(){ return copied ? `<div class="card"><h3>Text to send</h3><p class="note">Copied if your browser allowed it. If not, copy it from here.</p><textarea readonly id="copyTxt">${esc(copied)}</textarea></div>` : ""; }
 
@@ -318,8 +341,9 @@ function dinerPicker(){
   <div class="list">${list.length? list.map(p=>`<div class="cell"><div class="av">${initials(p.name)}</div><div class="who"><b>${esc(p.name)}</b><span>Party of ${esc(p.size)}</span></div><a class="btn s b" href="#p-${esc(p.id)}">Open phone</a></div>`).join("") : `<div class="empty">No parties yet. Add one on the <a href="#host">waitlist</a>.</div>`}</div>`;
 }
 function dinerView(){
-  const p = diner;
-  const shell = inner => `<div class="phonewrap"><div class="iphone"><div class="screen">${statusBar()}${inner}</div></div></div>`;
+  const p = diner, framed = !!(me && me.role==="host");   // hosts preview inside a phone; real diners get the page full screen
+  const shell = inner => framed ? `<div class="phonewrap"><div class="iphone"><div class="screen">${statusBar()}${inner}</div></div></div>`
+                                : `<div class="dinerpage">${inner}</div>`;
   if (!p) return shell(`<p class="empty">Loading…</p>`);
   if (p.missing) return shell(`<h2>Link not found</h2><p class="note">This spot may have been removed. Check with the host stand.</p>`);
   return shell(dinerScreen(p)) + `<p class="note" style="text-align:center;margin-top:20px">Updates live. Payment is simulated for now, no card is charged.</p>`;
@@ -329,7 +353,7 @@ function waitHead(p){
   return `<div><span class="note">${esc(RESTAURANT.name)} · party of ${esc(p.size)}</span>
     <div class="big">${mins(r)}<span style="font-size:24px;letter-spacing:-.02em;color:var(--mute)"> min</span></div>
     <div class="prog" style="margin:10px 0 8px"><i style="width:${pct}%"></i></div>
-    <span class="note">${r>0?"Estimated wait. We'll tell you the moment it's ready.":"Any minute now. Keep this page open."}</span></div>`;
+    <span class="note">${r>0?"Estimated wait. We'll text you the moment it's ready.":"Any minute now. Keep this page open."}</span></div>`;
 }
 function dinerScreen(p){
   const v = p.venue && V(p.venue);
@@ -354,11 +378,14 @@ function dinerScreen(p){
       ${ui.pick&&V(ui.pick)?`<button class="btn p" data-a="choose">Choose ${esc(V(ui.pick).name)}</button>`:`<p class="note" style="text-align:center">Tap a spot to see its menu.</p>`}
       <button class="btn s" data-a="stay">I'll wait here</button>`;
   }
-  return `<p class="from">Text Message · Today ${clock()}</p>
-    <div class="sms"><b>${esc(RESTAURANT.name)}</b><br>You're on the list, party of ${esc(p.size)}. No need to wait by the door. Grab a drink nearby with a deal from the bar.</div>
-    <div style="margin-top:8px">${waitHead(p)}</div><div class="spacer"></div>
-    <button class="btn p" data-a="explore">Explore nearby spots</button>
-    <button class="btn s" data-a="stay">I'll wait here</button>`;
+  // first screen: straight to the nearby bars
+  const open = venues.filter(x=>x.accepting && listed(x).length);
+  return `<div><h1 style="font-size:30px">You're on the list, ${esc(String(p.name).replace(/[.!?\s]+$/,""))}.</h1><p class="note" style="font-size:15px;margin:6px 0 0">No need to wait by the door. Grab a drink nearby with a deal from the bar.</p></div>
+    ${waitHead(p)}
+    <h3 style="margin-top:6px">Nearby</h3>
+    ${open.length? open.map(x=>`<button class="venue ${ui.pick===x.id?"on":""}" data-a="view" data-v="${esc(x.id)}"><div class="vi" style="background:${esc(x.color)}">${esc(x.short)}</div><div class="who"><b>${esc(x.name)}</b><span>${esc(x.walk)} min walk · ${esc(x.kind)}</span></div><span class="chip ${maxPct(x.id)?"e":""}" style="flex:none">${maxPct(x.id)?"Up to "+fmtPct(maxPct(x.id)):"No deal"}</span></button>`).join("") : `<p class="note">No partner spots are taking guests right now. Hang tight, we'll text you.</p>`}
+    <div class="spacer"></div>
+    ${ui.pick&&V(ui.pick)?`<button class="btn p" data-a="choose">Choose ${esc(V(ui.pick).name)}</button>`:open.length?`<p class="note" style="text-align:center">Tap a spot to see its menu.</p>`:""}`;
 }
 function orderLines(p){
   return `<div class="tot" style="margin-top:10px">${(p.lines||[]).map(l=>`<span>${esc(l.qty)} × ${esc(l.name)}</span><span>${money(l.price*l.qty)}</span>`).join("")}
@@ -516,7 +543,7 @@ app.addEventListener("submit", e=>{
     const size = Math.max(1, Math.min(20, parseInt(document.getElementById("fSize").value)||2));
     const row = {name, size, phone:document.getElementById("fPhone").value.trim().slice(0,20), quote:+document.getElementById("fQuote").value};
     document.getElementById("fName").value=""; document.getElementById("fPhone").value="";
-    write(async()=>{ const r = await sb.from("parties").insert(row); if (!r.error) loadParties(); return r; });
+    write(async()=>{ const r = await sb.from("parties").insert(row).select("id").single(); if (!r.error) { loadParties(); if (row.phone && r.data) notify(r.data.id, "added"); } return r; });
   }
 });
 document.getElementById("nav").addEventListener("click", e=>{
@@ -538,22 +565,22 @@ app.addEventListener("click", async e=>{
     case "mode-signup": authMode = "signup"; authErr = ""; render(); break;
     case "logout": logout(); break;
     // host
-    case "ready": updParty(id, {status:"ready", ready_at:iso()}); break;
+    case "ready": updParty(id, {status:"ready", ready_at:iso()}).then(()=>{ if (p && p.phone) notify(id, "ready"); }); break;
     case "seat": updParty(id, {status:"seated", seated_at:iso()}); break;
     case "remove": updParty(id, {status:"left"}); break;
     case "copy": if (!p) break; copied = p.status==="ready" ? readyText(p) : smsText(p); render(); try{ await navigator.clipboard.writeText(copied); toast("Text copied."); }catch(_){ const t=document.getElementById("copyTxt"); t&&t.select(); } break;
     // diner
     case "explore": ui.stage="explore"; render(); if (!p.exploredAt) dinerDo("explore"); break;
     case "stay": ui = {stage:"", pick:"", cart:{}}; render(); break;
-    case "view": ui.pick=b.dataset.v; render(); if (!p.viewedAt) dinerDo("view"); break;
+    case "view": ui.pick=b.dataset.v; render(); if (!p.exploredAt) await dinerDo("explore"); if (!p.viewedAt) dinerDo("view"); break;
     case "choose": { const ok = await dinerDo("choose", {venue:ui.pick}); if (ok) { ui.stage="menu"; ui.cart={}; render(); } break; }
     case "plus": ui.cart[b.dataset.i]=Math.min(50,(ui.cart[b.dataset.i]||0)+1); render(); break;
     case "minus": ui.cart[b.dataset.i]=Math.max(0,(ui.cart[b.dataset.i]||0)-1); render(); break;
-    case "back": ui.stage="explore"; render(); if (p.venue && !p.paidAt) dinerDo("unchoose"); break;
+    case "back": ui.stage=""; render(); if (p.venue && !p.paidAt) dinerDo("unchoose"); break;
     case "go": ui.stage=""; render(); break;
     case "pay": { if (busy) break; busy = true; render(); const ok = await dinerDo("pay", {venue:ui.pick, cart:{...ui.cart}}); busy = false; if (ok) { ui.stage=""; ui.cart={}; } render(); break; }
     case "menu": ui.stage="menu"; ui.pick=p.venue; ui.cart={}; render(); break;
-    case "unpick": ui={stage:"explore", pick:p.venue, cart:{}}; render(); dinerDo("unchoose"); break;
+    case "unpick": ui={stage:"", pick:p.venue, cart:{}}; render(); dinerDo("unchoose"); break;
     case "onway": dinerDo("onway"); break;
     // bar
     case "arrive": barDo(id, "arrive"); break;

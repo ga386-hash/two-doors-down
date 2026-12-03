@@ -232,6 +232,11 @@ grant execute on function public.get_party(uuid) to anon, authenticated;
 grant execute on function public.diner_action(uuid,text,text,jsonb) to anon, authenticated;
 grant execute on function public.restaurant_name() to anon, authenticated;
 
+-- Remembers which automatic texts went out (used by api/notify.js)
+alter table public.parties add column if not exists texted_at timestamptz;
+alter table public.parties add column if not exists ready_texted_at timestamptz;
+alter table public.parties add column if not exists text_error text;
+
 -- Table access for the website (the security rules above still decide which rows each person can touch)
 grant usage on schema public to anon, authenticated;
 grant select on public.venues, public.menu_items to anon, authenticated;
